@@ -1,0 +1,19 @@
+import { describe, expect, it } from 'vitest';
+import { loadConfig } from './config.js';
+
+describe('configuration safety', () => {
+  it('requires persistent storage, admin auth, and RPC in production', () => {
+    expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/API_ADMIN_TOKEN/);
+    const token = 'a-secure-token-with-24-characters';
+    expect(() => loadConfig({ NODE_ENV: 'production', API_ADMIN_TOKEN: 'short' })).toThrow(/24 characters/);
+    expect(() => loadConfig({ NODE_ENV: 'production', API_ADMIN_TOKEN: token })).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ NODE_ENV: 'production', API_ADMIN_TOKEN: token, DATABASE_URL: 'postgres://localhost/bot' })).toThrow(/SOLANA_RPC_URL/);
+    expect(() => loadConfig({ NODE_ENV: 'production', API_ADMIN_TOKEN: token, DATABASE_URL: 'postgres://localhost/bot', SOLANA_RPC_URL: 'https://rpc.example.com' })).toThrow(/BIRDEYE_API_KEY/);
+    expect(() => loadConfig({ NODE_ENV: 'production', API_ADMIN_TOKEN: token, DATABASE_URL: 'postgres://localhost/bot', SOLANA_RPC_URL: 'https://rpc.example.com', BIRDEYE_API_KEY:'key' })).toThrow(/SHREDSTREAM_PORT/);
+  });
+
+  it('accepts a complete production configuration', () => {
+    const config = loadConfig({ NODE_ENV: 'production', API_ADMIN_TOKEN: 'a-secure-token-with-24-characters', DATABASE_URL: 'postgres://localhost/bot', SOLANA_RPC_URL: 'https://rpc.example.com', BIRDEYE_API_KEY:'key', SHREDSTREAM_PORT:'8001' });
+    expect(config.env).toBe('production');
+  });
+});

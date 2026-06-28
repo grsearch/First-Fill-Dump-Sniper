@@ -1,0 +1,32 @@
+[Unit]
+Description=First-Fill PumpSwap Paper Trading Service
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=firstfill
+Group=firstfill
+WorkingDirectory=/opt/first-fill-bot
+EnvironmentFile=/etc/first-fill-bot.env
+ExecStart=/usr/bin/node --enable-source-maps /opt/first-fill-bot/dist/main.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitNOFILE=1048576
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

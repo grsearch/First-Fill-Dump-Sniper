@@ -1,0 +1,38 @@
+{
+  "name": "first-fill-dump-sniper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fail-closed PumpSwap signal monitor and paper-trading service for Solana.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node --enable-source-maps dist/main.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:migrate": "tsx src/infra/migrate.ts"
+  },
+  "dependencies": {
+    "@fastify/websocket": "11.2.0",
+    "@pump-fun/pump-swap-sdk": "1.18.0",
+    "@solana/web3.js": "1.98.4",
+    "bn.js": "5.2.4",
+    "fastify": "5.8.5",
+    "ioredis": "5.11.1",
+    "pg": "8.22.0",
+    "shredstream": "2.0.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.0.1",
+    "@types/bn.js": "5.2.0",
+    "@types/pg": "8.20.0",
+    "tsx": "4.22.4",
+    "typescript": "6.0.3",
+    "vitest": "4.1.9"
+  },
+  "packageManager": "pnpm@11.7.0"
+}
