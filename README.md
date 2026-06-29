@@ -5,8 +5,9 @@ Solana PumpSwap 大额卖单监控与纸上交易服务。系统默认 `PAPER_MO
 ## 已实现
 
 - Solana webhook 代币接入、地址校验、去重与 Birdeye eligibility 过滤。
-- 独立 Worker 接收 ShredStream UDP；异常退出后自动退避重启。
-- 只处理能确定解析的顶层直接 PumpSwap sell；Jupiter/未知 CPI 路由记录后跳过。
+- 独立 Worker 接收 ShredStream UDP，使用 128 MB socket buffer、FEC 和热循环；异常退出后自动退避重启。
+- ShredStream 用于尽早发现签名，RPC confirmed 交易元数据用于确认成功、解析地址表并读取目标池的真实前后金库余额。
+- 只处理能确定解析的顶层直接 PumpSwap sell；失败交易、Jupiter/未知 CPI 路由都会跳过。
 - RPC 持续同步池金库余额和 slot，并驱动纸上持仓估值、止盈、止损和按 slot 强制退出。
 - 使用 PumpSwap 官方 SDK 的动态费用模型，包括 LP、协议、创建者及费用档位，而不是固定 `feeBps`。
 - PostgreSQL 持久化、Redis 健康检查、结构化日志、WebSocket 控制台。
@@ -16,7 +17,8 @@ Solana PumpSwap 大额卖单监控与纸上交易服务。系统默认 `PAPER_MO
 ## 安全边界
 
 - `LIVE_MODE` 明确不可用，不读取私钥，也不会构造或发送真金交易。
-- 同槽或未来槽的 RPC 快照可能已经包含目标卖单，因此会拒绝用它重复投影。
+- 卖出 SOL 数量只取目标池 WSOL vault 的前后差值；Impact 取交易前后 `quote/base` 池价跌幅，不汇总路由中的其他 WSOL 账户。
+- 只有 RPC confirmed 且 `meta.err === null` 的交易可以产生买入；数据库的 `dump_signature` 唯一约束负责最终去重。
 - 池 mint、池地址及两个金库账户必须与链上 Pool 账户一致。
 - ShredStream、RPC slot、池同步、数据库或执行器不是新鲜的 `OK` 状态时拒绝开仓。
 - Shred 阶段没有执行后的 inner instructions，因此不声称支持 Jupiter CPI 抢跑。
@@ -54,7 +56,9 @@ sudo cp deploy/99-first-fill-udp.conf /etc/sysctl.d/99-first-fill-udp.conf
 sudo sysctl --system
 ```
 
-接收 Worker 使用官方 shredstream SDK。直接 sell 的 discriminator 与账户顺序来自 PumpSwap 官方 IDL；地址表无法完整解析、账户缺失或 quote mint 不是 WSOL 时会标记为不确定并跳过。
+接收 Worker 使用官方 shredstream SDK。直接 sell 的 discriminator 与账户顺序来自 PumpSwap 官方 IDL；Worker 静态账户表不完整时，主进程会通过 confirmed RPC 元数据解析地址表。RPC 同时按 ACTIVE 池订阅日志，作为 ShredStream 丢包时的补充来源。
+
+默认触发阈值为 `MIN_SELL_SIZE_SOL=5` 和 `MIN_IMPACT_PCT=2`。两项必须同时达到；例如 5.43 SOL / 3.22% 会通过，而 2.40 SOL 会因卖出量不足被跳过。
 
 ## 纸上验收
 

@@ -24,6 +24,9 @@ importers:
       bn.js:
         specifier: 5.2.4
         version: 5.2.4
+      bs58:
+        specifier: 6.0.0
+        version: 6.0.0
       fastify:
         specifier: 5.8.5
         version: 5.8.5

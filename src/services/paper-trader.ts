@@ -70,12 +70,23 @@ export class PaperTrader {
   }
 
   async onSlot(currentSlot: number): Promise<void> {
-    const addresses = new Set((await this.store.listPositions('OPEN')).map((position) => position.poolAddress));
-    for (const address of addresses) {
-      const pool = await this.store.getPool(address);
-      if (!pool || currentSlot - pool.lastUpdatedSlot > this.strategy().maxPoolAgeSlots) continue;
-      await this.markToMarket(pool, currentSlot);
-    }
+    await this.exclusive(async () => {
+      const config = this.strategy();
+      const poolsToMark = new Map<string, PoolState>();
+      for (const position of await this.store.listPositions('OPEN')) {
+        const pool = await this.store.getPool(position.poolAddress);
+        if (!pool) continue;
+        const age = currentSlot - pool.lastUpdatedSlot;
+        const fresh = age >= 0 && age <= config.maxPoolAgeSlots && pool.certain && this.quoter.isReady(pool);
+        const forceExitDue = currentSlot >= position.entrySlot + config.forceExitAfterSlots;
+        if (forceExitDue && !fresh) {
+          await this.finish(position, currentSlot, position.currentExitSol, 'FORCE_EXIT_SLOTS', pool.baseDecimals);
+        } else if (fresh) {
+          poolsToMark.set(pool.poolAddress, pool);
+        }
+      }
+      for (const pool of poolsToMark.values()) await this.markToMarketUnlocked(pool, currentSlot);
+    });
   }
 
   private async finish(position: PositionRecord, slot: number, exitSol: number, reason: ExitReason, decimals: number): Promise<PositionRecord> {

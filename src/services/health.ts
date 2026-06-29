@@ -30,6 +30,7 @@ export class HealthMonitor {
     if (mode !== 'PAPER_MODE') return false;
     const required = ['DBWriter', 'ShredstreamReceiver', 'PoolStateCache', 'Executor'];
     if (this.modules.has('RpcPoolSync')) required.push('RpcPoolSync', 'RpcSlotTracker');
+    if (this.modules.has('RpcSellObserver')) required.push('RpcSellObserver');
     return required.every((name) => {
       const state = this.modules.get(name);
       if (state === undefined || state.status !== 'OK') return false;

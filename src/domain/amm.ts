@@ -27,9 +27,17 @@ function assertPositive(value: bigint, name: string): void {
 }
 
 export function impactPct(beforeIn: bigint, beforeOut: bigint, afterIn: bigint, afterOut: bigint): number {
+  assertPositive(beforeIn, 'beforeIn');
+  assertPositive(beforeOut, 'beforeOut');
+  assertPositive(afterIn, 'afterIn');
+  assertPositive(afterOut, 'afterOut');
   const ratioScaled = (afterOut * beforeIn * 1000000n) / (afterIn * beforeOut);
   const impactScaled = 1000000n - ratioScaled;
   return Math.max(0, Number(impactScaled) / 10000);
+}
+
+export function poolPriceImpactPct(preBase: bigint, preQuote: bigint, postBase: bigint, postQuote: bigint): number {
+  return impactPct(preBase, preQuote, postBase, postQuote);
 }
 
 export function quoteExactIn(reserveIn: bigint, reserveOut: bigint, amountIn: bigint, feeBps: number): SwapQuote {

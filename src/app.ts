@@ -15,6 +15,7 @@ import { HealthMonitor, LatencyTracker } from './services/health.js';
 import { PaperTrader } from './services/paper-trader.js';
 import { PoolStateSynchronizer } from './services/pool-state-sync.js';
 import { PumpSwapQuoter } from './services/pump-swap-quoter.js';
+import { RpcSellObserver } from './services/rpc-sell-observer.js';
 import { RuntimeState } from './services/runtime-state.js';
 import { ShredstreamReceiver } from './services/shredstream.js';
 import { TradingService } from './services/trading-service.js';
@@ -25,7 +26,7 @@ export interface Application { server: FastifyInstance; store: Store; state: Run
 const tokenSchema=z.object({network:z.literal('solana'),address:z.string().min(32).max(44),symbol:z.string().max(20).optional().default('')});
 const modeSchema=z.object({mode:z.enum(['TRADING_OFF','MONITOR_ONLY','PAPER_MODE','LIVE_MODE'])});
 const poolSchema=z.object({mint:z.string().min(32).max(44),poolAddress:z.string().min(32).max(44),baseVaultAddress:z.string().min(32).max(44).nullable().default(null),quoteVaultAddress:z.string().min(32).max(44).nullable().default(null),baseReserveAtomic:z.string().regex(/^\d+$/),quoteReserveLamports:z.string().regex(/^\d+$/),baseDecimals:z.number().int().min(0).max(18),feeBps:z.number().int().min(0).max(9999).nullable(),lastUpdatedSlot:z.number().int().nonnegative(),certain:z.boolean().default(true)});
-const observationSchema=z.object({signature:z.string().min(1),slot:z.number().int().nonnegative(),mint:z.string().min(1),poolAddress:z.string().min(1),baseVaultAddress:z.string().nullable().default(null),quoteVaultAddress:z.string().nullable().default(null),routeType:z.enum(['direct','jupiter','router','unknown']).default('direct'),isPumpSwapSell:z.boolean().default(true),parseCertain:z.boolean().default(true),sellTokenAmountAtomic:z.string().regex(/^\d+$/),receivedAtMs:z.number().default(()=>Date.now()),decodedAtMs:z.number().default(()=>Date.now()),competitionScore:z.number().min(0).max(1).default(0)});
+const observationSchema=z.object({signature:z.string().min(1),slot:z.number().int().nonnegative(),mint:z.string().min(1),poolAddress:z.string().min(1),baseVaultAddress:z.string().nullable().default(null),quoteVaultAddress:z.string().nullable().default(null),source:z.enum(['shred','rpc','dev']).default('dev'),confirmationStatus:z.enum(['unknown','confirmed','failed']).default('confirmed'),routeType:z.enum(['direct','jupiter','router','unknown']).default('direct'),isPumpSwapSell:z.boolean().default(true),parseCertain:z.boolean().default(true),sellTokenAmountAtomic:z.string().regex(/^\d+$/),preBaseReserveAtomic:z.string().regex(/^\d+$/).nullable().default(null),postBaseReserveAtomic:z.string().regex(/^\d+$/).nullable().default(null),preQuoteReserveLamports:z.string().regex(/^\d+$/).nullable().default(null),postQuoteReserveLamports:z.string().regex(/^\d+$/).nullable().default(null),receivedAtMs:z.number().default(()=>Date.now()),decodedAtMs:z.number().default(()=>Date.now()),competitionScore:z.number().min(0).max(1).default(0)});
 const limitSchema=z.coerce.number().int().min(1).max(500).catch(100);
 
 export async function createApplication(config: AppConfig): Promise<Application> {
@@ -49,6 +50,7 @@ export async function createApplication(config: AppConfig): Promise<Application>
   const paper=new PaperTrader(store,()=>state.strategy,quoter);
   const trading=new TradingService(store,new SignalEngine(quoter),state,health,latency,paper);
   const poolSync=pumpQuoter?new PoolStateSynchronizer(store,health,pumpQuoter,(pool)=>trading.updatePool(pool),(slot)=>paper.onSlot(slot)):null;
+  const rpcObserver=pumpQuoter?new RpcSellObserver(pumpQuoter.connection,health):null;
   if(poolSync) await poolSync.start();
   const redis=new RedisHealth(config.services.redisUrl,health);
   await redis.start();
@@ -67,8 +69,8 @@ export async function createApplication(config: AppConfig): Promise<Application>
   server.get('/healthz',async()=>({ok:true,mode:state.mode,persistence:store.kind}));
   server.get('/api/status',async()=>snapshot());
   server.get('/api/watchlist',async()=>store.listTokens());
-  server.post('/webhook/add-token',async(request,reply)=>{if(!await requireAdmin(request,reply))return;try{const body=tokenSchema.parse(request.body);const token=await watchlist.add(body.network,body.address,body.symbol,'webhook');if(token.status==='ACTIVE')await poolSync?.ensureMint(token.mint);await broadcast();return reply.code(201).send(token);}catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'invalid request'});}});
-  server.delete('/api/watchlist/:mint',async(request,reply)=>{if(!await requireAdmin(request,reply))return;const mint=(request.params as {mint:string}).mint;const token=await watchlist.remove(mint);await broadcast();return token??reply.code(404).send({error:'NOT_FOUND'});});
+  server.post('/webhook/add-token',async(request,reply)=>{if(!await requireAdmin(request,reply))return;try{const body=tokenSchema.parse(request.body);const token=await watchlist.add(body.network,body.address,body.symbol,'webhook');if(token.status==='ACTIVE'){const pool=await poolSync?.ensureMint(token.mint);if(pool)await rpcObserver?.observePool(pool.poolAddress);}await broadcast();return reply.code(201).send(token);}catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'invalid request'});}});
+  server.delete('/api/watchlist/:mint',async(request,reply)=>{if(!await requireAdmin(request,reply))return;const mint=(request.params as {mint:string}).mint;const pool=await store.getPoolByMint(mint);const token=await watchlist.remove(mint);if(pool)await rpcObserver?.unobservePool(pool.poolAddress);await broadcast();return token??reply.code(404).send({error:'NOT_FOUND'});});
   server.get('/api/signals',async(request)=>store.listSignals(limitSchema.parse((request.query as {limit?:string}).limit)));
   server.get('/api/trades',async(request)=>store.listTrades(limitSchema.parse((request.query as {limit?:string}).limit)));
   server.get('/api/positions',async()=>store.listPositions());
@@ -89,12 +91,32 @@ export async function createApplication(config: AppConfig): Promise<Application>
   server.post('/api/dev/latency',async(request,reply)=>{if(!config.server.enableDevIngest)return reply.code(404).send({error:'NOT_FOUND'});if(!await requireAdmin(request,reply))return;try{const body=z.object({pipelineMs:z.number().nonnegative(),slotDelta:z.number().int().nonnegative()}).parse(request.body);latency.add(body.pipelineMs,body.slotDelta);return latency.stats();}catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'invalid latency sample'});}});
   server.get('/ws/dashboard',{websocket:true},(socket)=>{sockets.add(socket);socket.on('close',()=>sockets.delete(socket));void snapshot().then(data=>socket.send(JSON.stringify({type:'snapshot',data}))).catch((error:unknown)=>health.setStatus('Dashboard','WARN',error instanceof Error?error.message:'dashboard snapshot failed'));});
 
+  const processObservation=async(observation:DumpObservation)=>{
+    const token=await store.getToken(observation.mint);
+    if(observation.confirmationStatus==='confirmed'&&token?.status==='ACTIVE')await poolSync?.ensurePool(observation);
+    await trading.handleObservation(observation);
+    await broadcast();
+  };
+  const reconcileObservedPools=async()=>{
+    if(!rpcObserver)return;
+    const [tokens,pools]=await Promise.all([store.listTokens(),store.listPools()]);
+    const activeMints=new Set(tokens.filter((token)=>token.status==='ACTIVE').map((token)=>token.mint));
+    await rpcObserver.reconcilePools(pools.filter((pool)=>activeMints.has(pool.mint)).map((pool)=>pool.poolAddress));
+  };
+  await rpcObserver?.start(processObservation);
   const shredstream=new ShredstreamReceiver(config.services.shredstreamPort,health);
-  await shredstream.start(async(observation)=>{await poolSync?.ensurePool(observation);await trading.handleObservation(observation);await broadcast();});
+  await shredstream.start(async(observation)=>{
+    latency.add(Math.max(0,observation.decodedAtMs-observation.receivedAtMs),0);
+    const token=observation.mint?await store.getToken(observation.mint):undefined;
+    if(observation.mint&&token?.status!=='ACTIVE')return;
+    const resolved=rpcObserver?await rpcObserver.resolve(observation,3):observation;
+    if(resolved)await processObservation(resolved);
+  });
+  await reconcileObservedPools();
   let watchdogWork:Promise<void>=Promise.resolve();
-  const runWatchdog=async()=>{try{await watchlist.expireOld();}catch(error){health.setStatus('TokenWatchdog','WARN',error instanceof Error?error.message:'token watchdog failed');}};
+  const runWatchdog=async()=>{try{await watchlist.expireOld();await reconcileObservedPools();}catch(error){health.setStatus('TokenWatchdog','WARN',error instanceof Error?error.message:'token watchdog failed');}};
   const watchdog=setInterval(()=>{watchdogWork=watchdogWork.then(runWatchdog);},60000);watchdog.unref();
-  return {server,store,state,stop:async()=>{clearInterval(watchdog);await watchdogWork;await shredstream.stop();await poolSync?.stop();await redis.stop();await server.close();await store.close();}};
+  return {server,store,state,stop:async()=>{clearInterval(watchdog);await watchdogWork;await shredstream.stop();await rpcObserver?.stop();await poolSync?.stop();await redis.stop();await server.close();await store.close();}};
 }
 
 async function pnlSince(store:Store,since:number){const positions=(await store.listPositions('CLOSED')).filter(x=>Date.parse(x.closedAt??x.createdAt)>=since);return {pnlSol:positions.reduce((sum,x)=>sum+x.pnlSol,0),trades:positions.length};}

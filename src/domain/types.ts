@@ -9,6 +9,8 @@ export type SkipReason =
   | 'NOT_WATCHED'
   | 'TOKEN_NOT_ACTIVE'
   | 'NOT_PUMPSWAP_SELL'
+  | 'FAILED_TRANSACTION'
+  | 'UNCONFIRMED_TRANSACTION'
   | 'UNSUPPORTED_ROUTE'
   | 'UNCERTAIN_PARSE'
   | 'POOL_NOT_FOUND'
@@ -71,10 +73,16 @@ export interface DumpObservation {
   poolAddress: string;
   baseVaultAddress: string | null;
   quoteVaultAddress: string | null;
+  source: 'shred' | 'rpc' | 'dev';
+  confirmationStatus: 'unknown' | 'confirmed' | 'failed';
   routeType: RouteType;
   isPumpSwapSell: boolean;
   parseCertain: boolean;
   sellTokenAmountAtomic: string;
+  preBaseReserveAtomic: string | null;
+  postBaseReserveAtomic: string | null;
+  preQuoteReserveLamports: string | null;
+  postQuoteReserveLamports: string | null;
   receivedAtMs: number;
   decodedAtMs: number;
   competitionScore: number;

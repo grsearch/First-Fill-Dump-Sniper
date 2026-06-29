@@ -8,6 +8,7 @@ export interface Store {
   listTokens(): Promise<TokenRecord[]>;
   upsertToken(token: TokenRecord): Promise<void>;
   getPool(address: string): Promise<PoolState | undefined>;
+  getPoolByMint(mint: string): Promise<PoolState | undefined>;
   listPools(): Promise<PoolState[]>;
   upsertPool(pool: PoolState): Promise<void>;
   addSignal(signal: SignalRecord): Promise<boolean>;
@@ -41,6 +42,7 @@ export class MemoryStore implements Store {
   async listTokens(): Promise<TokenRecord[]> { return [...this.tokens.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
   async upsertToken(token: TokenRecord): Promise<void> { this.tokens.set(token.mint, token); }
   async getPool(address: string): Promise<PoolState | undefined> { return this.pools.get(address); }
+  async getPoolByMint(mint: string): Promise<PoolState | undefined> { return [...this.pools.values()].find((pool) => pool.mint === mint); }
   async listPools(): Promise<PoolState[]> { return [...this.pools.values()]; }
   async upsertPool(pool: PoolState): Promise<void> { this.pools.set(pool.poolAddress, pool); }
   async addSignal(signal: SignalRecord): Promise<boolean> { if (this.signalSignatures.has(signal.dumpSignature)) return false; this.signalSignatures.add(signal.dumpSignature); this.signals.unshift(signal); return true; }

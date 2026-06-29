@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { StrategyConfig } from '../config.js';
-import { fixedFeeQuoter, lamportsToSol, type AmmQuoter } from './amm.js';
+import { fixedFeeQuoter, lamportsToSol, poolPriceImpactPct, type AmmQuoter } from './amm.js';
 import type { DumpObservation, LatencyStats, PoolState, SignalRecord, SkipReason, TokenRecord, TradingMode } from './types.js';
 
 export interface SignalContext {
@@ -20,8 +20,6 @@ export interface SignalEvaluation {
 }
 
 export class SignalEngine {
-  private readonly seen = new Set<string>();
-  private readonly seenOrder: string[] = [];
   constructor(private readonly quoter: AmmQuoter = fixedFeeQuoter) {}
 
   evaluate(observation: DumpObservation, context: SignalContext): SignalEvaluation {
@@ -54,28 +52,38 @@ export class SignalEngine {
       poolAfterDump,
     });
 
-    if (this.seen.has(observation.signature)) return finish('DUPLICATE_SIGNAL');
-    this.seen.add(observation.signature);
-    this.seenOrder.push(observation.signature);
-    if (this.seenOrder.length > 100_000) this.seen.delete(this.seenOrder.shift()!);
     if (!context.token) return finish('NOT_WATCHED');
     if (context.token.status !== 'ACTIVE') return finish('TOKEN_NOT_ACTIVE');
+    if (observation.confirmationStatus === 'failed') return finish('FAILED_TRANSACTION');
+    if (observation.confirmationStatus !== 'confirmed') return finish('UNCONFIRMED_TRANSACTION');
     if (!observation.isPumpSwapSell) return finish('NOT_PUMPSWAP_SELL');
     if (observation.routeType !== 'direct') return finish('UNSUPPORTED_ROUTE');
     if (!observation.parseCertain) return finish('UNCERTAIN_PARSE');
     if (!context.pool || context.pool.poolAddress !== observation.poolAddress || context.pool.mint !== observation.mint) return finish('POOL_NOT_FOUND');
-    if (context.pool.lastUpdatedSlot >= observation.slot) return finish('UNCERTAIN_POOL_STATE');
-    if (observation.slot - context.pool.lastUpdatedSlot > context.strategy.maxPoolAgeSlots) return finish('STALE_POOL_STATE');
-    if (!context.pool.certain || !this.quoter.isReady(context.pool)) return finish('UNCERTAIN_POOL_STATE');
-
+    if ((observation.baseVaultAddress && context.pool.baseVaultAddress !== observation.baseVaultAddress)
+      || (observation.quoteVaultAddress && context.pool.quoteVaultAddress !== observation.quoteVaultAddress)) return finish('POOL_NOT_FOUND');
+    const exactReserves = [observation.preBaseReserveAtomic, observation.postBaseReserveAtomic, observation.preQuoteReserveLamports, observation.postQuoteReserveLamports].every((value) => value !== null);
     try {
-      const projected = this.quoter.projectTokenSell(context.pool, BigInt(observation.sellTokenAmountAtomic));
-      poolAfterDump = { ...projected.pool, lastUpdatedSlot: observation.slot, lastUpdatedAt: new Date(context.nowMs).toISOString(), source: 'shred' };
-      sellSizeSol = lamportsToSol(projected.quote.amountOut);
-      estimatedImpactPct = projected.quote.priceImpactPct;
-    } catch {
-      return finish('UNCERTAIN_PARSE');
-    }
+      if (exactReserves) {
+        const preBase = BigInt(observation.preBaseReserveAtomic!);
+        const postBase = BigInt(observation.postBaseReserveAtomic!);
+        const preQuote = BigInt(observation.preQuoteReserveLamports!);
+        const postQuote = BigInt(observation.postQuoteReserveLamports!);
+        if (postBase <= preBase || postQuote >= preQuote) return finish('NOT_PUMPSWAP_SELL');
+        sellSizeSol = lamportsToSol(preQuote - postQuote);
+        estimatedImpactPct = poolPriceImpactPct(preBase, preQuote, postBase, postQuote);
+        poolAfterDump = { ...context.pool, baseReserveAtomic:postBase.toString(), quoteReserveLamports:postQuote.toString(), lastUpdatedSlot:observation.slot, lastUpdatedAt:new Date(context.nowMs).toISOString(), certain:true, source:'rpc' };
+      } else {
+        if (context.pool.lastUpdatedSlot >= observation.slot) return finish('UNCERTAIN_POOL_STATE');
+        if (observation.slot - context.pool.lastUpdatedSlot > context.strategy.maxPoolAgeSlots) return finish('STALE_POOL_STATE');
+        const projected = this.quoter.projectTokenSell(context.pool, BigInt(observation.sellTokenAmountAtomic));
+        poolAfterDump = { ...projected.pool, lastUpdatedSlot: observation.slot, lastUpdatedAt: new Date(context.nowMs).toISOString(), source: 'shred' };
+        sellSizeSol = lamportsToSol(projected.quote.amountOut);
+        estimatedImpactPct = projected.quote.priceImpactPct;
+      }
+    } catch { return finish('UNCERTAIN_PARSE'); }
+
+    if (!this.quoter.isReady(context.pool) || (!exactReserves && !context.pool.certain)) return finish('UNCERTAIN_POOL_STATE');
 
     if (sellSizeSol < context.strategy.minSellSizeSol) return finish('SELL_TOO_SMALL');
     if (estimatedImpactPct < context.strategy.minImpactPct) return finish('IMPACT_TOO_SMALL');

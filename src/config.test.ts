@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { loadConfig } from './config.js';
 
 describe('configuration safety', () => {
+  it('uses practical confirmed-dump defaults', () => {
+    const config = loadConfig({ NODE_ENV:'test' });
+    expect(config.strategy.minSellSizeSol).toBe(5);
+    expect(config.strategy.minImpactPct).toBe(2);
+    expect(config.strategy.maxSignalAgeMs).toBe(5000);
+  });
+
   it('requires persistent storage, admin auth, and RPC in production', () => {
     expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/API_ADMIN_TOKEN/);
     const token = 'a-secure-token-with-24-characters';

@@ -36,14 +36,15 @@ export class PoolStateSynchronizer {
       this.health.heartbeat('RpcSlotTracker', 'slot ' + info.slot);
       this.slotWork = this.slotWork.then(() => this.onSlot(info.slot)).catch((error: unknown) => this.reportError(error));
     });
-    this.pollTimer = setInterval(() => { void this.triggerPoll(); }, POLL_MS);
-    this.pollTimer.unref();
     await this.health.report('RpcPoolSync', 'OK', 'RPC pool synchronization started');
 
-    const [pools, tokens] = await Promise.all([this.store.listPools(), this.store.listTokens()]);
-    for (const pool of pools) if (pool.source !== 'manual' || pool.feeBps === null) await this.ensureAddress(pool.poolAddress, pool.mint);
-    for (const token of tokens) if (token.status === 'ACTIVE') await this.ensureMint(token.mint);
+    const tokens = (await this.store.listTokens()).filter((token) => token.status === 'ACTIVE');
+    for (let offset = 0; offset < tokens.length; offset += 10) {
+      await Promise.all(tokens.slice(offset, offset + 10).map((token) => this.ensureMint(token.mint)));
+    }
     await this.triggerPoll();
+    this.pollTimer = setInterval(() => { void this.triggerPoll(); }, POLL_MS);
+    this.pollTimer.unref();
   }
 
   async stop(): Promise<void> {
@@ -114,11 +115,13 @@ export class PoolStateSynchronizer {
     if (this.stopped) return;
     try {
       let failed = false;
-      let pools = await this.store.listPools();
-      for (const pool of pools) {
-        if (pool.feeBps === null && !this.quoter.isReady(pool)) await this.ensureAddress(pool.poolAddress, pool.mint);
+      const activeMints = new Set((await this.store.listTokens()).filter((token) => token.status === 'ACTIVE').map((token) => token.mint));
+      let pools = (await this.store.listPools()).filter((pool) => activeMints.has(pool.mint));
+      const staleContexts = pools.filter((pool) => pool.feeBps === null && !this.quoter.isReady(pool));
+      for (let offset = 0; offset < staleContexts.length; offset += 10) {
+        await Promise.all(staleContexts.slice(offset, offset + 10).map((pool) => this.ensureAddress(pool.poolAddress, pool.mint)));
       }
-      pools = (await this.store.listPools()).filter((pool) => pool.feeBps === null && pool.baseVaultAddress && pool.quoteVaultAddress);
+      pools = (await this.store.listPools()).filter((pool) => activeMints.has(pool.mint) && pool.feeBps === null && pool.baseVaultAddress && pool.quoteVaultAddress);
       for (let offset = 0; offset < pools.length; offset += 50) {
         const batch = pools.slice(offset, offset + 50);
         const keys = batch.flatMap((pool) => [new PublicKey(pool.baseVaultAddress!), new PublicKey(pool.quoteVaultAddress!)]);
