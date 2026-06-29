@@ -23,4 +23,10 @@ describe('configuration safety', () => {
     const config = loadConfig({ NODE_ENV: 'production', API_ADMIN_TOKEN: 'a-secure-token-with-24-characters', DATABASE_URL: 'postgres://localhost/bot', SOLANA_RPC_URL: 'https://rpc.example.com', BIRDEYE_API_KEY:'key', SHREDSTREAM_PORT:'8001' });
     expect(config.env).toBe('production');
   });
+
+  it('requires explicit acknowledgement and wallet identity for real trading',()=>{
+    expect(()=>loadConfig({NODE_ENV:'test',ENABLE_LIVE_TRADING:'true'})).toThrow(/LIVE_TRADING_ACK/);
+    expect(()=>loadConfig({NODE_ENV:'test',ENABLE_LIVE_TRADING:'true',LIVE_TRADING_ACK:'I_UNDERSTAND_REAL_FUNDS_ARE_AT_RISK'})).toThrow(/SOLANA_PRIVATE_KEY/);
+    expect(()=>loadConfig({NODE_ENV:'test',INITIAL_MODE:'LIVE_MODE'})).toThrow(/ENABLE_LIVE_TRADING/);
+  });
 });

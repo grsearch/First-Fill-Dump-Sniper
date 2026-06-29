@@ -13,9 +13,11 @@ export interface Store {
   upsertPool(pool: PoolState): Promise<void>;
   addSignal(signal: SignalRecord): Promise<boolean>;
   listSignals(limit?: number): Promise<SignalRecord[]>;
-  addTrade(trade: TradeRecord): Promise<void>;
+  addTrade(trade: TradeRecord): Promise<boolean>;
+  updateTrade(trade: TradeRecord): Promise<void>;
+  finalizeTradeAndPosition(trade: TradeRecord, position: PositionRecord): Promise<void>;
   listTrades(limit?: number): Promise<TradeRecord[]>;
-  getOpenPosition(mint: string): Promise<PositionRecord | undefined>;
+  getOpenPosition(mint: string,executionMode?:'PAPER'|'LIVE'): Promise<PositionRecord | undefined>;
   getPosition(id: string): Promise<PositionRecord | undefined>;
   upsertPosition(position: PositionRecord): Promise<void>;
   listPositions(status?: 'OPEN' | 'CLOSED'): Promise<PositionRecord[]>;
@@ -47,9 +49,11 @@ export class MemoryStore implements Store {
   async upsertPool(pool: PoolState): Promise<void> { this.pools.set(pool.poolAddress, pool); }
   async addSignal(signal: SignalRecord): Promise<boolean> { if (this.signalSignatures.has(signal.dumpSignature)) return false; this.signalSignatures.add(signal.dumpSignature); this.signals.unshift(signal); return true; }
   async listSignals(limit = 100): Promise<SignalRecord[]> { return this.signals.slice(0, limit); }
-  async addTrade(trade: TradeRecord): Promise<void> { this.trades.unshift(trade); }
+  async addTrade(trade: TradeRecord): Promise<boolean> { if(this.trades.some((value)=>value.signature===trade.signature))return false;this.trades.unshift(trade);return true; }
+  async updateTrade(trade: TradeRecord): Promise<void> { const index=this.trades.findIndex((value)=>value.id===trade.id);if(index<0)throw new Error('trade not found');this.trades[index]=trade; }
+  async finalizeTradeAndPosition(trade: TradeRecord, position: PositionRecord): Promise<void> { await this.updateTrade(trade);await this.upsertPosition(position); }
   async listTrades(limit = 100): Promise<TradeRecord[]> { return this.trades.slice(0, limit); }
-  async getOpenPosition(mint: string): Promise<PositionRecord | undefined> { return [...this.positions.values()].find((value) => value.mint === mint && value.status === 'OPEN'); }
+  async getOpenPosition(mint: string,executionMode?:'PAPER'|'LIVE'): Promise<PositionRecord | undefined> { return [...this.positions.values()].find((value) => value.mint === mint && value.status === 'OPEN'&&(!executionMode||value.executionMode===executionMode)); }
   async getPosition(id: string): Promise<PositionRecord | undefined> { return this.positions.get(id); }
   async upsertPosition(position: PositionRecord): Promise<void> { this.positions.set(position.id, position); }
   async listPositions(status?: 'OPEN' | 'CLOSED'): Promise<PositionRecord[]> {

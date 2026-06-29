@@ -6,11 +6,11 @@ import type { TradingMode } from '../domain/types.js';
 export class RuntimeState {
   private modeValue: TradingMode;
   private strategyValue: StrategyConfig;
-  constructor(initialMode: TradingMode, strategy: StrategyConfig, private readonly store: Store) { this.modeValue=initialMode; this.strategyValue={...strategy}; }
+  constructor(initialMode: TradingMode, strategy: StrategyConfig, private readonly store: Store,private readonly liveAvailable=false) { this.modeValue=initialMode; this.strategyValue={...strategy}; }
   get mode(): TradingMode { return this.modeValue; }
   get strategy(): StrategyConfig { return { ...this.strategyValue }; }
   setMode(mode: TradingMode): void {
-    if (mode === 'LIVE_MODE') throw new Error('LIVE_MODE is unavailable: the live executor is intentionally not implemented');
+    if (mode === 'LIVE_MODE'&&!this.liveAvailable) throw new Error('LIVE_MODE is unavailable: live execution is not configured');
     this.modeValue = mode;
   }
   async updateStrategy(patch: Partial<StrategyConfig>, changedBy: string): Promise<StrategyConfig> {

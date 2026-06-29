@@ -4,7 +4,7 @@ import { SignalEngine } from '../domain/signal-engine.js';
 import type { DumpObservation, PoolState, TokenRecord } from '../domain/types.js';
 import { MemoryStore } from '../infra/store.js';
 import { HealthMonitor, LatencyTracker } from './health.js';
-import { PaperTrader } from './paper-trader.js';
+import type { LiveTrader } from './live-trader.js';
 import { RuntimeState } from './runtime-state.js';
 import { TradingService } from './trading-service.js';
 
@@ -18,8 +18,9 @@ async function setup() {
   await store.upsertToken(token); await store.upsertPool(pool);
   const health = new HealthMonitor(store);
   for (const name of ['DBWriter','ShredstreamReceiver','PoolStateCache','Executor']) health.heartbeat(name,'ready');
-  const state = new RuntimeState('PAPER_MODE',strategy,store);
-  const service = new TradingService(store,new SignalEngine(),state,health,new LatencyTracker(),new PaperTrader(store,()=>strategy));
+  const state = new RuntimeState('LIVE_MODE',strategy,store,true);
+  const live={open:async(signal:{traceId:string;mint:string;poolAddress:string;dumpSlot:number})=>{const now=new Date().toISOString();const position={id:signal.traceId,traceId:signal.traceId,mint:signal.mint,poolAddress:signal.poolAddress,entrySlot:signal.dumpSlot,triggerSlot:signal.dumpSlot,entrySlotDelta:0,executionMode:'LIVE' as const,exitSlot:null,entrySol:1,tokenAmountAtomic:'1',entryPriceSol:1,currentExitSol:1,exitSol:null,pnlSol:0,pnlPct:0,status:'OPEN' as const,exitReason:null,createdAt:now,closedAt:null};await store.upsertPosition(position);return position;},markToMarket:async()=>[]} as unknown as LiveTrader;
+  const service = new TradingService(store,new SignalEngine(),state,health,new LatencyTracker(),live);
   return { store,service };
 }
 

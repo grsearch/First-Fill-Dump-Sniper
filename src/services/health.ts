@@ -27,7 +27,7 @@ export class HealthMonitor {
   snapshot(): ModuleHealth[] { return [...this.modules.values()].sort((a, b) => a.module.localeCompare(b.module)); }
 
   canOpen(mode: TradingMode): boolean {
-    if (mode !== 'PAPER_MODE') return false;
+    if (mode !== 'LIVE_MODE') return false;
     const required = ['DBWriter', 'ShredstreamReceiver', 'PoolStateCache', 'Executor'];
     if (this.modules.has('RpcPoolSync')) required.push('RpcPoolSync', 'RpcSlotTracker');
     if (this.modules.has('RpcSellObserver')) required.push('RpcSellObserver');

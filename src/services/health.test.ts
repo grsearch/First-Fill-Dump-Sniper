@@ -10,19 +10,19 @@ describe('HealthMonitor', () => {
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     const health = new HealthMonitor(new MemoryStore());
     for (const name of ['DBWriter', 'ShredstreamReceiver', 'PoolStateCache', 'Executor']) health.heartbeat(name, 'ready');
-    expect(health.canOpen('PAPER_MODE')).toBe(true);
+    expect(health.canOpen('LIVE_MODE')).toBe(true);
     await health.report('PoolStateCache', 'WARN', 'stale');
-    expect(health.canOpen('PAPER_MODE')).toBe(false);
+    expect(health.canOpen('LIVE_MODE')).toBe(false);
     health.heartbeat('PoolStateCache', 'ready');
     vi.advanceTimersByTime(5001);
-    expect(health.canOpen('PAPER_MODE')).toBe(false);
+    expect(health.canOpen('LIVE_MODE')).toBe(false);
   });
 
   it('requires fresh RPC slot health whenever RPC synchronization is enabled', () => {
     const health = new HealthMonitor(new MemoryStore());
     for (const name of ['DBWriter', 'ShredstreamReceiver', 'PoolStateCache', 'Executor', 'RpcPoolSync']) health.heartbeat(name, 'ready');
-    expect(health.canOpen('PAPER_MODE')).toBe(false);
+    expect(health.canOpen('LIVE_MODE')).toBe(false);
     health.heartbeat('RpcSlotTracker', 'ready');
-    expect(health.canOpen('PAPER_MODE')).toBe(true);
+    expect(health.canOpen('LIVE_MODE')).toBe(true);
   });
 });

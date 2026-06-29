@@ -1,6 +1,7 @@
 import type { StrategyConfig } from '../config.js';
 
-export type TradingMode = 'TRADING_OFF' | 'MONITOR_ONLY' | 'PAPER_MODE' | 'LIVE_MODE';
+export type TradingMode = 'TRADING_OFF' | 'MONITOR_ONLY' | 'LIVE_MODE';
+export type ExecutionChannel = 'RPC' | 'JITO';
 export type HealthStatus = 'OK' | 'WARN' | 'ERROR';
 export type TokenStatus = 'PENDING_ELIGIBILITY' | 'ACTIVE' | 'REJECTED' | 'REMOVED';
 export type RouteType = 'direct' | 'jupiter' | 'router' | 'unknown';
@@ -122,7 +123,14 @@ export interface TradeRecord {
   amountSol: number;
   amountToken: number;
   priceSol: number;
-  status: 'PAPER_FILLED' | 'LANDED' | 'FAILED';
+  status: 'PENDING' | 'UNKNOWN' | 'LANDED' | 'FAILED' | 'PAPER_FILLED';
+  executionChannel: ExecutionChannel | null;
+  computeUnitLimit: number | null;
+  priorityFeeMicroLamports: number | null;
+  priorityFeeLamports: number | null;
+  jitoTipLamports: number | null;
+  tpuPriorityScore: number | null;
+  jitoAuctionScore: number | null;
   exitReason: ExitReason | null;
   createdAt: string;
 }
@@ -135,6 +143,9 @@ export interface PositionRecord {
   mint: string;
   poolAddress: string;
   entrySlot: number;
+  triggerSlot: number;
+  entrySlotDelta: number;
+  executionMode: 'PAPER' | 'LIVE';
   exitSlot: number | null;
   entrySol: number;
   tokenAmountAtomic: string;

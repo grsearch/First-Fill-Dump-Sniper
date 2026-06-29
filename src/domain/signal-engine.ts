@@ -88,13 +88,10 @@ export class SignalEngine {
     if (sellSizeSol < context.strategy.minSellSizeSol) return finish('SELL_TOO_SMALL');
     if (estimatedImpactPct < context.strategy.minImpactPct) return finish('IMPACT_TOO_SMALL');
     if (context.mode === 'TRADING_OFF' || context.mode === 'MONITOR_ONLY') return finish('TRADING_DISABLED');
-    if (context.mode === 'LIVE_MODE') return finish('SYSTEM_UNHEALTHY');
     if (!context.healthAllowsOpen) return finish('SYSTEM_UNHEALTHY');
     if (context.openPositionExists) return finish('OPEN_POSITION_EXISTS');
     if (totalLatencyMs > context.strategy.maxSignalAgeMs) return finish('LATENCY_TOO_HIGH');
     if (observation.competitionScore > context.strategy.maxCompetitionScore) return finish('COMPETITION_TOO_HIGH');
-    if (context.latency.samples < 20 && context.mode !== 'PAPER_MODE') return finish('INSUFFICIENT_LATENCY_HISTORY');
-
     expectedSlotDelta = context.latency.p95PipelineMs > context.strategy.maxPipelineLatencyMs ? 1 : 0;
     if (expectedSlotDelta > 0) return finish('EXPECTED_NEXT_SLOT');
     estimatedRank = context.latency.samples < 20 || context.latency.zeroSlotRate >= context.strategy.minZeroSlotRate ? 1 : 2;

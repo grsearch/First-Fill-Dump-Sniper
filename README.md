@@ -1,6 +1,6 @@
 # First-Fill Dump Sniper
 
-Solana PumpSwap 大额卖单监控与纸上交易服务。系统默认 `PAPER_MODE`，任何无法确认的解析、池状态、费用或健康状态都会跳过开仓。当前版本不包含真金执行器，也会拒绝切换到 `LIVE_MODE`。
+Solana PumpSwap 大额卖单监控与实盘交易服务。系统默认 `TRADING_OFF`，只有显式启用实盘、钱包匹配且全部风控与健康门控通过时才允许切换到 `LIVE_MODE`。
 
 ## 已实现
 
@@ -8,15 +8,20 @@ Solana PumpSwap 大额卖单监控与纸上交易服务。系统默认 `PAPER_MO
 - 独立 Worker 接收 ShredStream UDP，使用 128 MB socket buffer、FEC 和热循环；异常退出后自动退避重启。
 - ShredStream 用于尽早发现签名，RPC confirmed 交易元数据用于确认成功、解析地址表并读取目标池的真实前后金库余额。
 - 只处理能确定解析的顶层直接 PumpSwap sell；失败交易、Jupiter/未知 CPI 路由都会跳过。
-- RPC 持续同步池金库余额和 slot，并驱动纸上持仓估值、止盈、止损和按 slot 强制退出。
+- RPC 持续同步池金库余额和 slot，并驱动实盘持仓估值、止盈、止损和按 slot 强制退出。
 - 使用 PumpSwap 官方 SDK 的动态费用模型，包括 LP、协议、创建者及费用档位，而不是固定 `feeBps`。
+- 使用 PumpSwap 官方 SDK 构造真实买卖交易；发送前模拟，发送后以 confirmed 元数据核对钱包 SOL 与代币真实变化。
+- 普通 TPU priority score 与 Jito `tip/requested-CU` score 分开计算；支持 RPC 或 Jito `sendTransaction` 通道。
+- 每笔交易在发送前写入 `PENDING`，不确定结果标记 `UNKNOWN` 并停止重复交易，落链后原子更新交易和持仓。
+- 实盘硬限制包括单笔买入、每日买入、每日亏损、最低钱包余额和最大持仓数。
 - PostgreSQL 持久化、Redis 健康检查、结构化日志、WebSocket 控制台。
-- `TRADING_OFF`、`MONITOR_ONLY`、`PAPER_MODE` 和紧急停止。
+- `TRADING_OFF`、`MONITOR_ONLY`、`LIVE_MODE` 和紧急停止。
 - 所有写接口使用管理令牌；控制台令牌只保存在当前浏览器标签页。
 
 ## 安全边界
 
-- `LIVE_MODE` 明确不可用，不读取私钥，也不会构造或发送真金交易。
+- 私钥只从 `SOLANA_PRIVATE_KEY` 环境变量读取，不写入数据库或日志；`EXPECTED_WALLET_ADDRESS` 必须与私钥严格匹配。
+- `ENABLE_LIVE_TRADING=true` 与固定风险确认字符串缺一不可；默认仍为 `TRADING_OFF`。
 - 卖出 SOL 数量只取目标池 WSOL vault 的前后差值；Impact 取交易前后 `quote/base` 池价跌幅，不汇总路由中的其他 WSOL 账户。
 - 只有 RPC confirmed 且 `meta.err === null` 的交易可以产生买入；数据库的 `dump_signature` 唯一约束负责最终去重。
 - 池 mint、池地址及两个金库账户必须与链上 Pool 账户一致。
@@ -47,6 +52,15 @@ pnpm start
 - `BIRDEYE_API_KEY`
 - `SHREDSTREAM_PORT`
 
+启用实盘还必须配置：
+
+- `SOLANA_PRIVATE_KEY`（base58 或 64 字节 JSON 数组）
+- `EXPECTED_WALLET_ADDRESS`
+- `ENABLE_LIVE_TRADING=true`
+- `LIVE_TRADING_ACK=I_UNDERSTAND_REAL_FUNDS_ARE_AT_RISK`
+
+小额首次测试建议保持 `.env.example` 默认值：`BUY_AMOUNT_SOL=0.01`、`MAX_BUY_AMOUNT_SOL=0.02`、`MAX_OPEN_POSITIONS=1`。确认配置后再把 `INITIAL_MODE` 改为 `LIVE_MODE`，或者启动后从控制台切换。
+
 ## ShredStream
 
 在 ShredStream 控制台把流量指向服务器公网 IPv4 和 `SHREDSTREAM_PORT`，并开放对应 UDP 端口。Linux 接收缓冲建议：
@@ -60,11 +74,9 @@ sudo sysctl --system
 
 默认触发阈值为 `MIN_SELL_SIZE_SOL=5` 和 `MIN_IMPACT_PCT=2`。两项必须同时达到；例如 5.43 SOL / 3.22% 会通过，而 2.40 SOL 会因卖出量不足被跳过。
 
-## 纸上验收
+## 实盘记录
 
-开发模拟入口默认关闭。只在隔离环境设置 `ENABLE_DEV_INGEST=true`，然后先调用 `POST /api/dev/seed` 写入 ACTIVE token 和手工池，再调用 `POST /api/dev/observations` 输入 sell。
-
-进入未来 LIVE 阶段前，至少收集 100 个有效 dump signals，并检查 0-slot 率、p95 延迟、skip reason 分布、池状态准确性和退出报价。不要把开发模拟数据当作 LIVE 验收数据。
+持仓保存砸单 `triggerSlot`、真实买入 `entrySlot` 和 `entrySlotDelta`。控制台显示“同 Slot / 延迟 1 Slot / 延迟 N Slots”，并显示 Symbol 与 CA。旧数据库中的纸上持仓会自动标记为 `PAPER`，实盘执行器不会卖出这些历史记录。
 
 ## systemd 部署
 
@@ -91,6 +103,8 @@ journalctl -u first-fill-bot -f
 
 ## 官方资料
 
+- [Solana Transaction Fees](https://solana.com/docs/core/fees/fee-structure)
+- [Jito Low Latency Transaction Send](https://docs.jito.wtf/lowlatencytxnsend/)
 - [PumpSwap SDK](https://github.com/pump-fun/pump-swap-sdk)
 - [PumpSwap IDL](https://github.com/pump-fun/pump-public-docs/tree/main/idl)
 - [Birdeye Token Overview](https://docs.birdeye.so/reference/get-defi-token_overview)

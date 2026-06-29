@@ -66,15 +66,33 @@ CREATE TABLE IF NOT EXISTS trades (
   amount_token double precision NOT NULL,
   price_sol double precision NOT NULL,
   status text NOT NULL,
+  execution_channel text,
+  compute_unit_limit integer,
+  priority_fee_micro_lamports bigint,
+  priority_fee_lamports bigint,
+  jito_tip_lamports bigint,
+  tpu_priority_score double precision,
+  jito_auction_score double precision,
   exit_reason text,
   created_at timestamptz NOT NULL
 );
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS execution_channel text;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS compute_unit_limit integer;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS priority_fee_micro_lamports bigint;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS priority_fee_lamports bigint;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS jito_tip_lamports bigint;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS tpu_priority_score double precision;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS jito_auction_score double precision;
+CREATE UNIQUE INDEX IF NOT EXISTS trades_signature_idx ON trades(signature);
 CREATE TABLE IF NOT EXISTS positions (
   id uuid PRIMARY KEY,
   trace_id uuid NOT NULL,
   mint text NOT NULL,
   pool_address text NOT NULL,
   entry_slot bigint NOT NULL,
+  trigger_slot bigint,
+  entry_slot_delta integer,
+  execution_mode text NOT NULL DEFAULT 'PAPER',
   exit_slot bigint,
   entry_sol double precision NOT NULL,
   token_amount_atomic numeric(40,0) NOT NULL,
@@ -88,7 +106,13 @@ CREATE TABLE IF NOT EXISTS positions (
   created_at timestamptz NOT NULL,
   closed_at timestamptz
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_open_position_per_mint ON positions(mint) WHERE status = 'OPEN';
+ALTER TABLE positions ADD COLUMN IF NOT EXISTS trigger_slot bigint;
+ALTER TABLE positions ADD COLUMN IF NOT EXISTS entry_slot_delta integer;
+ALTER TABLE positions ADD COLUMN IF NOT EXISTS execution_mode text NOT NULL DEFAULT 'PAPER';
+UPDATE positions SET trigger_slot=entry_slot WHERE trigger_slot IS NULL;
+UPDATE positions SET entry_slot_delta=GREATEST(0,entry_slot-trigger_slot) WHERE entry_slot_delta IS NULL;
+DROP INDEX IF EXISTS one_open_position_per_mint;
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_live_position_per_mint ON positions(mint) WHERE status = 'OPEN' AND execution_mode = 'LIVE';
 CREATE TABLE IF NOT EXISTS health_events (
   id bigserial PRIMARY KEY,
   module text NOT NULL,

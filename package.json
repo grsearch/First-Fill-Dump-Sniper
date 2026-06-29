@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Fail-closed PumpSwap signal monitor and paper-trading service for Solana.",
+  "description": "Fail-closed PumpSwap live trading service for Solana.",
   "engines": {
     "node": ">=22"
   },
@@ -18,6 +18,7 @@
   "dependencies": {
     "@fastify/websocket": "11.2.0",
     "@pump-fun/pump-swap-sdk": "1.18.0",
+    "@solana/spl-token": "0.4.14",
     "@solana/web3.js": "1.98.4",
     "bn.js": "5.2.4",
     "bs58": "6.0.0",

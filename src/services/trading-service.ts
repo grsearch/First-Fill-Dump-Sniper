@@ -2,12 +2,12 @@ import type { DumpObservation, PoolState, SignalRecord } from '../domain/types.j
 import { SignalEngine } from '../domain/signal-engine.js';
 import type { Store } from '../infra/store.js';
 import { HealthMonitor, LatencyTracker } from './health.js';
-import { PaperTrader } from './paper-trader.js';
+import { LiveTrader } from './live-trader.js';
 import { RuntimeState } from './runtime-state.js';
 
 export class TradingService {
   private readonly mintOperations = new Map<string, Promise<void>>();
-  constructor(private readonly store: Store, private readonly engine: SignalEngine, private readonly state: RuntimeState, private readonly health: HealthMonitor, private readonly latency: LatencyTracker, private readonly paper: PaperTrader) {}
+  constructor(private readonly store: Store, private readonly engine: SignalEngine, private readonly state: RuntimeState, private readonly health: HealthMonitor, private readonly latency: LatencyTracker, private readonly live: LiveTrader|null) {}
 
   async handleObservation(observation: DumpObservation): Promise<SignalRecord> {
     return this.exclusiveMint(observation.mint, () => this.handleObservationUnlocked(observation));
@@ -18,13 +18,13 @@ export class TradingService {
     const token = await this.store.getToken(observation.mint);
     const pool = await this.store.getPool(observation.poolAddress);
     await this.health.report('PoolStateCache', pool?.certain ? 'OK' : 'WARN', pool ? (pool.certain ? 'pool state ready' : 'pool state uncertain') : 'pool not found');
-    const open = await this.store.getOpenPosition(observation.mint);
+    const open = await this.store.getOpenPosition(observation.mint,'LIVE');
     const evaluation = this.engine.evaluate(observation, { mode:this.state.mode, strategy:this.state.strategy, token, pool, openPositionExists:Boolean(open), healthAllowsOpen:this.health.canOpen(this.state.mode), latency:this.latency.stats(), nowMs:Date.now() });
     const inserted = await this.store.addSignal(evaluation.signal);
     if (!inserted) return { ...evaluation.signal, decision:'SKIP', skipReason:'DUPLICATE_SIGNAL' };
     if (evaluation.signal.decision === 'BUY' && evaluation.poolAfterDump) {
-      await this.paper.open(evaluation.signal, evaluation.poolAfterDump);
-      await this.health.report('Executor', 'OK', 'paper position opened');
+      if(!this.live)throw new Error('live executor is unavailable');
+      await this.live.open(evaluation.signal, evaluation.poolAfterDump);
     }
     return evaluation.signal;
   }
@@ -32,7 +32,7 @@ export class TradingService {
   async updatePool(pool: PoolState): Promise<void> {
     await this.store.upsertPool(pool);
     this.health.setStatus('PoolStateCache', pool.certain ? 'OK' : 'WARN', 'pool updated at slot ' + pool.lastUpdatedSlot);
-    await this.paper.markToMarket(pool, pool.lastUpdatedSlot);
+    await this.live?.markToMarket(pool, pool.lastUpdatedSlot);
   }
 
   private async exclusiveMint<T>(mint: string, action: () => Promise<T>): Promise<T> {
